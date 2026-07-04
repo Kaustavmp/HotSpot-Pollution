@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Neighbourhood Pollution Hotspot Map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #161d26;
+    --border: #263140;
+    --text: #e6edf3;
+    --muted: #8fa1b3;
+    --accent: #3ddc97;
+    --warn: #f5a623;
+    --danger: #ff4d4d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  #app { display: flex; height: 100vh; }
+  #map { flex: 1; }
+  #sidebar { width: 340px; background: var(--panel); border-left: 1px solid var(--border); padding: 16px; overflow-y: auto; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); font-size: 12px; margin-bottom: 16px; }
+  .section { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 14px; }
+  .section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+  button { cursor: pointer; border: none; border-radius: 8px; padding: 9px 12px; font-size: 13px; font-weight: 600; }
+  .btn-primary { background: var(--accent); color: #05130d; width: 100%; }
+  .btn-toggle { background: #22303e; color: var(--text); width: 100%; margin-bottom: 8px; }
+  .btn-toggle.active { background: var(--warn); color: #241a00; }
+  input, textarea { width: 100%; background: #0f1620; border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 7px 8px; font-size: 13px; margin-bottom: 8px; }
+  label.small { font-size: 11px; color: var(--muted); display:block; margin-bottom: 3px; }
+  .legend-row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 6px; }
+  .swatch { width: 14px; height: 14px; border-radius: 3px; }
+  #detail { font-size: 13px; line-height: 1.5; }
+  #detail .row { display: flex; justify-content: space-between; padding: 3px 0; }
+  #detail .muted { color: var(--muted); }
+  .pill { display:inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+  .pill.severe { background: rgba(255,77,77,.18); color: var(--danger); }
+  .pill.moderate { background: rgba(245,166,35,.18); color: var(--warn); }
+  .pill.mild { background: rgba(61,220,151,.15); color: var(--accent); }
+  .pill.clear { background: #22303e; color: var(--muted); }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #05130d; padding: 10px 18px; border-radius: 8px; font-size: 13px; font-weight: 600; display: none; z-index: 9999; }
+  #photoResult { font-size: 12px; color: var(--muted); margin-top: -4px; margin-bottom: 8px; }
+  .helper { font-size: 11px; color: var(--muted); margin-top: -4px; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="map"></div>
+  <div id="sidebar">
+    <h1>🌫️ Pollution Hotspot Map</h1>
+    <div class="subtitle">Citizen photos + sensors + satellite → live hotspots & 24h forecast</div>
+
+    <button class="btn-toggle" id="toggleView">Show 24h Prediction</button>
+    <div class="helper">Tap anywhere on the map for an instant air quality report — like checking the weather.</div>
+
+    <div class="section">
+      <h2>Legend</h2>
+      <div class="legend-row"><div class="swatch" style="background:#ff4d4d"></div> Severe (≥70)</div>
+      <div class="legend-row"><div class="swatch" style="background:#f5a623"></div> Moderate (45–69)</div>
+      <div class="legend-row"><div class="swatch" style="background:#3ddc97"></div> Mild (20–44)</div>
+      <div class="legend-row"><div class="swatch" style="background:#22303e"></div> Clear (&lt;20)</div>
+    </div>
+
+    <div class="section" id="detailSection" style="display:none;">
+      <h2 id="detailTitle">Report</h2>
+      <div id="detail"></div>
+      <div id="briefBox" style="margin-top:10px; padding:10px; background:#0f1620; border:1px solid var(--border); border-radius:8px; font-size:12.5px; line-height:1.5;"></div>
+      <div style="margin-top:10px; display:flex; gap:8px;">
+        <button class="btn-primary" style="background:#4da3ff" onclick="dispatchResource('water_mist_cannon')">💦 Mist Cannon</button>
+        <button class="btn-primary" style="background:var(--warn)" onclick="dispatchResource('cleanup_crew')">🧹 Cleanup Crew</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Add a Photo (optional)</h2>
+      <div class="helper">Saw smoke or dust here? Add a photo to sharpen future reports for this spot — not required to see a report.</div>
+      <input id="repFile" type="file" accept="image/*" />
+      <label class="small">Severity if no photo/AI key — 0 none to 5 severe</label>
+      <input id="repSeverity" type="number" min="0" max="5" value="3" />
+      <textarea id="repNote" placeholder="Optional note (e.g. 'black smoke near junction')" rows="2"></textarea>
+      <button class="btn-primary" id="submitPhoto">Add Photo Report</button>
+      <div id="photoResult"></div>
+    </div>
+
+    <div class="section">
+      <h2>Recent Dispatches</h2>
+      <div id="dispatchLog" style="font-size:12px; color:var(--muted);">None yet.</div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const API = "http://localhost:8000/api";
+let map, layerGroup, activePin, selectedCell = null, predictionMode = false;
+
+function colorFor(score) {
+  if (score >= 70) return "#ff4d4d";
+  if (score >= 45) return "#f5a623";
+  if (score >= 20) return "#3ddc97";
+  return "#22303e";
+}
+
+function initMap() {
+  map = L.map("map").setView([20.271, 85.841], 13);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "&copy; OpenStreetMap contributors",
+  }).addTo(map);
+  layerGroup = L.layerGroup().addTo(map);
+
+  // Tap anywhere -> instant report, like tapping a spot in a weather app.
+  map.on("click", (e) => onMapTap(e.latlng.lat, e.latlng.lng));
+
+  loadCurrent();
+}
+
+async function loadCurrent() {
+  predictionMode = false;
+  document.getElementById("toggleView").textContent = "Show 24h Prediction";
+  document.getElementById("toggleView").classList.remove("active");
+  const res = await fetch(`${API}/hotspots`);
+  const data = await res.json();
+  renderCells(data.hotspots, false);
+  renderSensors(data.sensors);
+}
+
+async function loadPrediction() {
+  predictionMode = true;
+  document.getElementById("toggleView").textContent = "Show Current Hotspots";
+  document.getElementById("toggleView").classList.add("active");
+  const res = await fetch(`${API}/predict`);
+  const data = await res.json();
+  renderCells(data.forecasts.map(f => ({...f, score: f.peak_score})), true);
+}
+
+function renderCells(cells, isPrediction) {
+  layerGroup.clearLayers();
+  cells.forEach(c => {
+    if (c.score < 15 && isPrediction) return; // skip near-empty forecast noise
+    L.rectangle(c.bounds, {
+      color: colorFor(c.score),
+      weight: 1,
+      fillColor: colorFor(c.score),
+      fillOpacity: 0.45,
+      interactive: false, // clicks pass through to the map's own handler
+    }).addTo(layerGroup);
+  });
+  if (activePin) layerGroup.addLayer(activePin);
+}
+
+function renderSensors(sensors) {
+  sensors.forEach(s => {
+    L.circleMarker([s.lat, s.lon], {
+      radius: 6, color: "#4da3ff", fillColor: "#4da3ff", fillOpacity: 0.9, weight: 2,
+    }).addTo(layerGroup).bindTooltip(`📡 ${s.name}`);
+  });
+}
+
+// Tapping anywhere instantly fetches the nearest cell's live report + an
+// AI-generated situation report — no form, no extra click, just like
+// tapping a location in a weather app.
+async function onMapTap(lat, lon) {
+  if (activePin) map.removeLayer(activePin);
+  activePin = L.marker([lat, lon]).addTo(layerGroup);
+
+  document.getElementById("detailSection").style.display = "block";
+  document.getElementById("detail").innerHTML = `<span class="muted">Loading report…</span>`;
+  document.getElementById("briefBox").innerHTML = "";
+
+  try {
+    const res = await fetch(`${API}/cell?lat=${lat}&lon=${lon}`);
+    const cell = await res.json();
+    selectedCell = cell;
+    renderDetail(cell);
+    fetchBrief(cell.cell_id); // fires automatically, no button needed
+  } catch (e) {
+    document.getElementById("detail").innerHTML = `<span class="muted">Could not reach backend — is it running?</span>`;
+  }
+}
+
+function renderDetail(cell) {
+  const label = cell.label || "clear";
+  let html = `<div class="row"><span class="muted">Location</span><span>${cell.lat.toFixed(4)}, ${cell.lon.toFixed(4)}</span></div>`;
+  html += `<div class="row"><span class="muted">Status</span><span class="pill ${label}">${label}</span></div>`;
+  html += `<div class="row"><span class="muted">Score</span><span>${cell.score}/100</span></div>`;
+  if (cell.breakdown) {
+    html += `<div class="row"><span class="muted">Sensor</span><span>${cell.breakdown.sensor}</span></div>`;
+    html += `<div class="row"><span class="muted">Satellite</span><span>${cell.breakdown.satellite}</span></div>`;
+    html += `<div class="row"><span class="muted">Photo reports</span><span>${cell.breakdown.photo}</span></div>`;
+  }
+  document.getElementById("detail").innerHTML = html;
+}
+
+async function fetchBrief(cellId) {
+  const box = document.getElementById("briefBox");
+  box.innerHTML = `<span class="muted">Generating situation report…</span>`;
+  try {
+    const res = await fetch(`${API}/brief?cell_id=${encodeURIComponent(cellId)}`);
+    const data = await res.json();
+    const badge = data.generated_by === "claude-sonnet-5"
+      ? `<span style="color:#a06bff; font-weight:700;">✦ Claude AI</span>`
+      : `<span class="muted">⚙ rule-based fallback</span>`;
+    box.innerHTML = `<div style="margin-bottom:6px;">${badge}</div>${data.brief}`;
+  } catch (e) {
+    box.innerHTML = `<span class="muted">Could not generate report — is the backend running?</span>`;
+  }
+}
+
+async function dispatchResource(type) {
+  if (!selectedCell) return;
+  const res = await fetch(`${API}/dispatch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      cell_id: selectedCell.cell_id,
+      lat: selectedCell.lat,
+      lon: selectedCell.lon,
+      resource_type: type,
+    }),
+  });
+  const data = await res.json();
+  showToast(data.message);
+  loadDispatchLog();
+}
+
+async function loadDispatchLog() {
+  const res = await fetch(`${API}/dispatch`);
+  const data = await res.json();
+  const el = document.getElementById("dispatchLog");
+  if (!data.length) { el.textContent = "None yet."; return; }
+  el.innerHTML = data.slice(0, 5).map(d =>
+    `• ${d.resource_type.replace("_"," ")} → cell ${d.cell_id}`
+  ).join("<br/>");
+}
+
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  setTimeout(() => t.style.display = "none", 3500);
+}
+
+document.getElementById("toggleView").addEventListener("click", () => {
+  predictionMode ? loadCurrent() : loadPrediction();
+});
+
+document.getElementById("submitPhoto").addEventListener("click", async () => {
+  if (!selectedCell) { showToast("Tap the map first to pick a location"); return; }
+  const fd = new FormData();
+  fd.append("lat", selectedCell.lat);
+  fd.append("lon", selectedCell.lon);
+  fd.append("severity", document.getElementById("repSeverity").value);
+  fd.append("note", document.getElementById("repNote").value);
+  const fileInput = document.getElementById("repFile");
+  if (fileInput.files[0]) fd.append("file", fileInput.files[0]);
+
+  const res = await fetch(`${API}/photos`, { method: "POST", body: fd });
+  const data = await res.json();
+  document.getElementById("photoResult").textContent =
+    `Logged (severity ${data.severity}, via ${data.classified_by}).`;
+  showToast("Photo added — refreshing report");
+  onMapTap(selectedCell.lat, selectedCell.lon); // instantly reflect the update, weather-app style
+});
+
+initMap();
+loadDispatchLog();
+setInterval(() => predictionMode ? loadPrediction() : loadCurrent(), 60000);
+</script>
+</body>
+</html>
